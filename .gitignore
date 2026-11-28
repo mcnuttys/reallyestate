@@ -6,3 +6,6 @@ data/
 *.db
 *.sqlite
 *.parquet
+node_modules/
+site/tiles/
+site/vendor/

@@ -1,0 +1,23 @@
+{
+  "name": "reallyestate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Walk around and see estimated home values as price bubbles on a map. Maine only for now.",
+  "scripts": {
+    "zhvi": "node pipeline/zhvi.js",
+    "redfin": "node pipeline/redfin.js",
+    "buildings": "node pipeline/buildings.js",
+    "tiles": "node pipeline/tiles.js",
+    "build:portland": "npm run zhvi && npm run redfin && node pipeline/buildings.js --area portland && node pipeline/tiles.js --area portland",
+    "build:maine": "npm run zhvi && npm run redfin && node pipeline/buildings.js --area maine && node pipeline/tiles.js --area maine",
+    "dev": "node scripts/serve.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "^2.0.1-r.1",
+    "maplibre-gl": "^4.7.1"
+  }
+}
