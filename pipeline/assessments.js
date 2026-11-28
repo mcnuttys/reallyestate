@@ -17,10 +17,10 @@ export const TOWNS = {
 
 const PAGE = 1000;
 
-async function getJSON(url, tries = 6) {
+async function getJSON(url, tries = 4) {
   for (let i = 1; ; i++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(45_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();
       if (body.error) throw new Error(JSON.stringify(body.error));
