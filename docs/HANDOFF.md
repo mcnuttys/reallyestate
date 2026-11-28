@@ -1,110 +1,127 @@
-# Maine Home Value Estimator — Handoff
+# Really Estate — Handoff
 
 _As of 2026-11-28_
 
 ## Overview
 
-The app shows an estimated home value for any address near the user in Maine, built entirely from free data that refreshes on a schedule with no manual steps.
+Open the site on your phone, walk around, and every home near you shows a price bubble. When you pass a home worth more than a threshold you set, the phone buzzes. Everything is built from free data that refreshes monthly with no manual steps, and the whole app is static files on GitHub Pages.
 
-- **Area value:** typical home value and price per square foot for the user's ZIP code.
-- **Per-house estimate:** building footprint × estimated floors × ZIP price per square foot, shown as a range.
-- **Optional precise estimate:** a RentCast API call for a single address, cached. The free plan allows 50 calls a month.
+- **Price bubbles:** each home's ballpark value, colored by price band. Zoomed out, homes are dots.
+- **Expensive-home alert:** vibration plus a banner when a home over your threshold (default $1M) is within 75 m.
+- **Tap a bubble:** value range, estimated size, the ZIP's $/sq ft and typical value, and caveats.
+- **Optional precise estimate (later):** RentCast per-address value through a small proxy that holds the key.
 
-Scope for v1: Maine only. No owner names shown, even though they are public record.
+Scope: Portland, ME first (built and working), then all of Maine. No owner names shown.
 
-## Data sources
+## How it works
 
-Every source below is free; only RentCast has a usage cap.
-
-| Source | What it gives | Access | Refresh | Cost / limit |
-| --- | --- | --- | --- | --- |
-| [Zillow Research — ZHVI](https://www.zillow.com/research/data/) | Typical home value by ZIP | CSV download | Monthly | Free |
-| [Redfin Data Center](https://www.redfin.com/news/data-center/) | Median sale price and $/sqft by ZIP | TSV download | Monthly | Free |
-| [Overture Maps buildings](https://docs.overturemaps.org/) | Building footprints, sometimes height/floors | GeoParquet, query with DuckDB | Monthly releases | Free |
-| [Microsoft US Building Footprints](https://github.com/microsoft/USBuildingFootprints) | Building footprints (backup) | GeoJSON per state | Occasional | Free |
-| [US Census Geocoder](https://geocoding.geo.census.gov/) | Address → latitude/longitude | REST API, no key | Live | Free |
-| [RentCast API](https://developers.rentcast.io) | Per-address value estimate, comps, property record | REST API, key | Live | 50 calls/month free, then paid tiers |
-| [Maine Revenue Services certified ratios](https://www.maine.gov/revenue/taxes/property-tax/state-valuation) | Assessed-to-market ratio per town | PDF, yearly | Yearly | Free (optional, only if assessor data is added later) |
-| [Maine GeoLibrary parcels](https://www.maine.gov/geolib) | Statewide parcel boundaries | ArcGIS Hub download | Varies | Free (optional; check fields — assessed values not guaranteed) |
-
-Not available: Zillow's public API (shut down September 2021) and Zestimates (Bridge Interactive is invite-only for MLS partners).
-
-## Architecture
+Every estimate is computed ahead of time by a monthly GitHub Action and saved as small JSON tiles. The phone only downloads the tiles around it, so there is no server and no rate limit.
 
 ```mermaid
 flowchart LR
-  subgraph refresh["Monthly refresh · GitHub Action"]
-    Z[Zillow ZHVI]
-    R[Redfin $/sqft]
-    O[Overture buildings]
+  subgraph monthly["Monthly GitHub Action (Node + DuckDB)"]
+    Z[Zillow ZHVI by ZIP] --> T
+    R[Redfin $/sqft by ZIP] --> T
+    O[Overture building footprints] --> B[Likely homes + ZIP] --> T[Estimate every home]
+    C[Census ZIP boundaries] --> B
   end
-  DB[(Your database<br/>SQLite / PostGIS)]
-  Z --> DB
-  R --> DB
-  O --> DB
-  subgraph lookup["Each lookup"]
-    A[User address] --> G[Census geocoder] --> F[Find footprint] --> E[Estimate range]
-  end
-  DB -- footprints + ZIP $/sqft --> F
-  E -- on tap --> RC[RentCast<br/>optional, cached]
+  T --> P[(site/tiles/*.json<br/>GitHub Pages)]
+  P --> A[Phone: map + GPS + alerts]
+  A -. later .-> W[Cloudflare Worker] -.-> RC[RentCast]
 ```
 
-A scheduled job loads the three free datasets into your own database each month, so lookups never hit a rate limit; only the optional RentCast call leaves your system.
+## Data sources
+
+All free; the network hosts each one needs are listed so a locked-down environment can allow them.
+
+| Source | What it gives | Access | Host |
+| --- | --- | --- | --- |
+| [Zillow Research — ZHVI](https://www.zillow.com/research/data/) | Typical home value by ZIP | CSV | files.zillowstatic.com |
+| [Redfin Data Center](https://www.redfin.com/news/data-center/) | Median sale $/sq ft and sales count by ZIP | CSV (~2 GB, all US; streamed) | redfin-public-data.s3.us-west-2.amazonaws.com |
+| [Overture Maps buildings](https://docs.overturemaps.org/) | Footprints, height, sometimes floors and type | GeoParquet on S3, DuckDB | overturemaps-us-west-2.s3.us-west-2.amazonaws.com |
+| [Census ZCTA boundaries](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html) | ZIP polygons to tag each home | Shapefile (cb_2020_us_zcta520_500k) | www2.census.gov |
+| [OpenFreeMap](https://openfreemap.org/) | Basemap tiles, no key | Vector tiles | tiles.openfreemap.org |
+| [RentCast API](https://developers.rentcast.io) (later) | Per-address value | REST, key; 50 calls/month free | api.rentcast.io |
+
+Redfin moved its downloads in 2026: the old `redfin_market_tracker/zip_code_market_tracker.tsv000.gz` is gone; the current file is `redfin_data_center/housing_market/monthly/all_zips.csv`.
+
+DuckDB also downloads its `spatial` and `httpfs` extensions from extensions.duckdb.org on first run.
 
 ## Estimate method
 
-The estimate multiplies living area by the ZIP's median price per square foot, and shows a range because floor count is usually a guess.
-
 ```
-value = (footprint_m2 × 10.764) × floors × ZIP median $/sqft
+value = footprint_sqft × 0.85 × floors × ZIP $/sqft × ZIP calibration
 ```
 
-1. **Find the building.** Geocode the address, then pick the footprint containing the point. If none, take the largest footprint within about 30 m.
-2. **Footprint area.** Compute the polygon area in square meters (project to UTM zone 19N, EPSG:26919, for Maine) and convert to square feet.
-3. **Floors.** Use Overture's floor count or height (height ÷ 3 m) when present. Otherwise assume 1 to 2 floors.
-4. **Range.** Low = 1 floor (or known floors − 0.5), high = 2 floors (or known floors + 0.5); headline = midpoint.
-5. **Fallback.** No footprint found → show the ZIP's typical value (ZHVI) instead.
-6. **User correction.** A "How big is the home?" field replaces the computed square footage and collapses the range.
-7. **Precise estimate (optional).** A button calls RentCast `/avm/value`; cache the result per address for about 30 days to stretch the 50 free calls.
+1. **Likely homes.** Overture buildings with subtype residential or unknown, class a home type or unknown, footprint 50–2,500 m². Each is tagged with the ZIP polygon containing its centroid.
+2. **Living area.** Footprint area (in UTM 19N) × 0.85 for walls, porches and attached garages.
+3. **Floors.** Use Overture's floor count when present (±0.5). Otherwise derive from height. Overture heights in Maine are mostly machine-estimated and run low (tagged 3-floor buildings have a median height of 6.8 m), so the curve is `floors ≈ 1 + (height − 4) / 2.5`, ±0.5. With no height, assume 1–2 floors.
+4. **ZIP $/sq ft.** Redfin rolling-3-month median sale $/sq ft. ZIPs with fewer than 10 sales are flagged as thin; ZIPs with none use the Maine-wide median.
+5. **ZIP calibration.** Raw estimates overshoot where housing is multi-family, so each ZIP is scaled so its median single home matches Zillow's typical value (factor clamped to 0.6–1.4).
+6. **Multi-unit buildings.** Anything over 4,500 sq ft, over 350 m² footprint, or tagged apartments is shown as a grey "Bldg" bubble, excluded from calibration and from alerts unless the user opts in.
+7. **Range.** Low and high come from the floor range; the bubble shows the midpoint.
+
+All of these constants live at the top of `pipeline/tiles.js`.
+
+Portland build (Overture 2026-11-18.0): 31,505 buildings in 11 ZIPs, 4,322 flagged multi-unit, median single-home estimate $544k, about 11% of single homes over $1M. Tiles total 1.5 MB.
 
 ## Known limitations and risks
 
-The free estimate is a ballpark; label it as such in the app.
+The estimate is a ballpark; the app says so in every popup.
 
-- **Footprint ≠ living area.** Basements are invisible; attached garages and porches inflate the number.
-- **Wrong building.** The geocoded point can land on a barn, garage or neighbor's house, which is common on rural Maine lots.
-- **Floor count guessed.** Most footprints lack height, so the range is wide (often 2× between low and high).
-- **Condition and features ignored.** Renovations, waterfront and lot size don't enter the formula.
-- **Thin ZIP data.** Rural ZIPs with few sales give noisy $/sqft; fall back to county or ZHVI when Redfin's sample is small.
-- **Data terms.** Check Zillow and Redfin's terms of use for display and attribution before launch.
-- **RentCast cap.** 50 calls a month; overages are billed, so enforce a hard limit in code.
+- **Footprint ≠ living area.** Basements are invisible; ells, sheds and porches can inflate the number.
+- **Wrong building.** Barns and big garages on rural lots get their own bubbles when Overture has no type for them.
+- **Multi-unit detection is size-based.** Triple-deckers merged into one footprint get caught; a small duplex looks like one house.
+- **Condition, waterfront and lot size are ignored.** Waterfront homes will often be undervalued.
+- **Thin ZIPs.** Islands and rural ZIPs have few sales; the calibration clamp limits damage but values are noisy.
+- **Alerts need the page open.** Browsers don't give location to a page in the background or with the screen locked (iOS is strictest). A "keep screen on" toggle helps on walks. Background alerts need a native app (React Native/Expo, still JavaScript).
+- **Vibration needs a tap first.** Browsers block `navigator.vibrate` until the user has touched the page once. iPhones don't support vibration from web pages at all; the banner still shows.
+- **Data terms.** Credit Zillow, Redfin and Overture (includes OpenStreetMap, ODbL). Check Zillow and Redfin display terms before sharing widely.
 
-## Repo structure and build order
-
-The pipeline is easiest in Python (DuckDB reads Overture directly); the app can be any language that calls the lookup API.
+## Repo structure
 
 ```
 reallyestate/
-  ingest/
-    zhvi.py          # download ZHVI ZIP CSV, filter to Maine
-    redfin.py        # download Redfin ZIP data, keep $/sqft
-    footprints.py    # DuckDB query of Overture buildings, Maine bbox
-  db/
-    schema.sql       # zip_values, zip_ppsf, buildings (geometry), estimate_cache
-  api/
-    lookup.py        # address -> geocode -> footprint -> estimate
-    rentcast.py      # optional precise estimate, cached, hard call limit
-  .github/workflows/
-    refresh.yml      # scheduled GitHub Action: monthly ingest
-  README.md
-  .env.example       # RENTCAST_API_KEY (never commit the real key)
+  pipeline/
+    lib/duck.js       # DuckDB with spatial + httpfs, anonymous S3
+    lib/paths.js
+    zhvi.js           # Zillow ZHVI by ZIP -> data/zhvi_me.json
+    redfin.js         # Redfin $/sqft by ZIP -> data/redfin_me.json (streams 2 GB, keeps Maine)
+    buildings.js      # Overture + Census ZIPs -> data/buildings_<area>.parquet (--area portland|maine)
+    tiles.js          # estimates -> site/tiles/meta.json + site/tiles/<lat>_<lon>.json
+  site/
+    index.html, style.css, app.js   # MapLibre map, GPS, bubbles, alerts, settings
+  scripts/
+    serve.js          # local static server (copies MapLibre into site/vendor)
+    vendor.js
+  .github/workflows/deploy.yml      # monthly + on push: build data, deploy to Pages
 ```
 
-- [x] Create the repo and add this doc as `docs/HANDOFF.md`
-- [ ] Write `zhvi.py` and `redfin.py`; load into SQLite
-- [ ] Write `footprints.py`; load Maine buildings into SpatiaLite or PostGIS
-- [ ] Build `lookup.py` with the Census Geocoder and the estimate formula
-- [ ] Test on 20 known addresses with recent sale prices; tune the floor assumption
-- [ ] Add the scheduled GitHub Action for monthly refresh
-- [ ] Add RentCast behind a button, with caching and a 50-call monthly cap
-- [ ] Build the app UI: location → ZIP value, address → estimate range, square-footage correction
+Tiles are 0.01° × 0.01° cells (about 1.1 × 0.8 km) keyed `floor(lat×100)_floor(lon×100)`. Each home is `[lon, lat, mid$k, low$k, high$k, sqft, zip, flags]`.
+
+## Local development
+
+```bash
+npm install
+npm run build:portland   # ~5 min, mostly the Redfin download
+npm run dev              # http://localhost:5173
+```
+
+- **Desktop:** `localhost` counts as a secure origin, so location works. Use DevTools ⋮ → More tools → Sensors to set a fake location, or open `http://localhost:5173/?sim` and tap the map to "teleport".
+- **Phone:** location needs https. Run `cloudflared tunnel --url http://localhost:5173` and open the https URL it prints.
+- **Behind a proxy:** Node's built-in fetch ignores `HTTPS_PROXY`; run with `NODE_USE_ENV_PROXY=1`.
+
+## Build order
+
+- [x] Repo and plan
+- [x] Zillow and Redfin ZIP data for Maine
+- [x] Overture buildings for Portland, tagged with ZIP
+- [x] Estimates, calibration and static tiles
+- [x] Phone map: bubbles, GPS follow, alerts, settings, wake lock, `?sim` mode
+- [x] GitHub Action: monthly rebuild and Pages deploy
+- [ ] Enable Pages (Settings → Pages → Source: GitHub Actions) and walk-test on a phone
+- [ ] Check 20 Portland homes with recent sales; tune `LIVING_SHARE`, the floor curve and the multi-unit cutoffs
+- [ ] Run `--area maine` and check tile size and the Action's run time
+- [ ] "How big is it really?" correction in the popup
+- [ ] RentCast "precise estimate" through a Cloudflare Worker with a hard 50-call cap and 30-day cache
+- [ ] Installable PWA (manifest + offline cache of visited tiles)
