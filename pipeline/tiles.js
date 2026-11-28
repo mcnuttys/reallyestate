@@ -20,7 +20,7 @@ const LARGE_SQFT = 4500;
 // Rural New England houses are often connected farmhouses (house, ell, barn under one outline), so a
 // big footprint overstates living space. Where a 0.01° cell has fewer buildings than RURAL_CELL, only
 // the first RURAL_HOUSE_M2 of footprint counts in full and the rest at RURAL_EXTRA_SHARE. In Norway
-// this cut homes estimated over $500k from 601 to about 300 and grey "Bldg" bubbles from 222 to 65.
+// this cut homes estimated over $500k from 601 to 368 and grey "Bldg" bubbles from 222 to 65.
 const RURAL_CELL = 300;
 const RURAL_HOUSE_M2 = 150;
 const RURAL_EXTRA_SHARE = 0.35;
