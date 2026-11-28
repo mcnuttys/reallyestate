@@ -57,7 +57,7 @@ value = footprint_sqft × 0.85 × floors × ZIP $/sqft × ZIP calibration
 ```
 
 1. **Likely homes.** Overture buildings with subtype residential or unknown, class a home type or unknown, footprint 50–2,500 m². Each is tagged with the ZIP polygon containing its centroid.
-2. **Living area.** Footprint area (in UTM 19N) × 0.85 for walls, porches and attached garages.
+2. **Living area.** Footprint area (in UTM 19N) × 0.85 for walls, porches and attached garages. In rural areas (a 0.01° cell with under 300 buildings) only the first 150 m² of footprint counts in full and the rest at 35%, because connected farmhouses put house, ell and barn under one outline.
 3. **Floors.** Use Overture's floor count when present (±0.5). Otherwise derive from height. Overture heights in Maine are mostly machine-estimated and run low (tagged 3-floor buildings have a median height of 6.8 m), so the curve is `floors ≈ 1 + (height − 4) / 2.5`, ±0.5. With no height, assume 1–2 floors.
 4. **ZIP $/sq ft.** Redfin rolling-3-month median sale $/sq ft. ZIPs with fewer than 10 sales are flagged as thin; ZIPs with none use the Maine-wide median.
 5. **ZIP calibration.** Raw estimates overshoot where housing is multi-family, so each ZIP is scaled so its median single home matches Zillow's typical value (factor clamped to 0.6–1.4).
@@ -96,6 +96,7 @@ Calibration across Maine ZIPs: median factor 0.89, 29 ZIPs hit the 0.6 floor and
 The estimate is a ballpark; the app says so in every popup.
 
 - **Footprint ≠ living area.** Basements are invisible; ells, sheds and porches can inflate the number.
+- **Rural ZIPs run high before calibration.** Norway's raw estimate is about 45% over Zillow (calibration 0.68) even after the farmhouse correction, so the overshoot is in typical homes, not just big ones: Redfin's $/sq ft comes from homes that sold, which skew newer, and floor guesses without height data assume 1–2. Calibration fixes the median but not the spread.
 - **Wrong building.** Barns and big garages on rural lots get their own bubbles when Overture has no type for them.
 - **Multi-unit detection is size-based.** Triple-deckers merged into one footprint get caught; a small duplex looks like one house.
 - **Condition, waterfront and lot size are ignored.** Waterfront homes will often be undervalued.

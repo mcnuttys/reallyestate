@@ -17,6 +17,13 @@ const THIN_SALES = 10;
 // Bigger than this is almost certainly multi-unit (apartments, condos, triple-deckers merged into one
 // footprint). The app shows these as grey "Bldg" bubbles and leaves them out of alerts by default.
 const LARGE_SQFT = 4500;
+// Rural New England houses are often connected farmhouses (house, ell, barn under one outline), so a
+// big footprint overstates living space. Where a 0.01° cell has fewer buildings than RURAL_CELL, only
+// the first RURAL_HOUSE_M2 of footprint counts in full and the rest at RURAL_EXTRA_SHARE. In Norway
+// this cut homes estimated over $500k from 601 to about 300 and grey "Bldg" bubbles from 222 to 65.
+const RURAL_CELL = 300;
+const RURAL_HOUSE_M2 = 150;
+const RURAL_EXTRA_SHARE = 0.35;
 const LARGE_FOOTPRINT_M2 = 350;
 
 // Town assessments are scaled per ZIP so the median home's assessment matches Zillow's typical value.
@@ -77,7 +84,13 @@ let homes = await rows(con, 'SELECT * FROM h ORDER BY i');
 console.log(`${homes.length} homes, statewide $/sqft ${statePpsf}`);
 
 // Pass 1: raw estimate = living sqft x floors x ZIP $/sqft.
+const cellKey = (h) => `${Math.floor(h.lat * 100)}_${Math.floor(h.lon * 100)}`;
+const cellCount = new Map();
+for (const h of homes) cellCount.set(cellKey(h), (cellCount.get(cellKey(h)) ?? 0) + 1);
 for (const h of homes) {
+  const rural = cellCount.get(cellKey(h)) < RURAL_CELL;
+  const houseArea = rural && h.area_m2 > RURAL_HOUSE_M2
+    ? RURAL_HOUSE_M2 + (h.area_m2 - RURAL_HOUSE_M2) * RURAL_EXTRA_SHARE : h.area_m2;
   const rf = redfin[h.zip];
   h.ppsf = rf?.ppsf ?? statePpsf;
   h.flags = 0;
@@ -86,11 +99,11 @@ for (const h of homes) {
   if (h.class === 'apartments') h.flags |= FLAG.APARTMENTS;
   const f = floorRange(h.height, h.num_floors);
   h.flags |= f.flag;
-  h.sqftPerFloor = h.area_m2 * SQFT_PER_M2 * LIVING_SHARE;
+  h.sqftPerFloor = houseArea * SQFT_PER_M2 * LIVING_SHARE;
   h.rawLow = h.sqftPerFloor * f.low * h.ppsf;
   h.rawHigh = h.sqftPerFloor * f.high * h.ppsf;
   h.floorsMid = (f.low + f.high) / 2;
-  if (h.sqftPerFloor * h.floorsMid > LARGE_SQFT || h.area_m2 > LARGE_FOOTPRINT_M2) h.flags |= FLAG.LARGE;
+  if (h.sqftPerFloor * h.floorsMid > LARGE_SQFT || houseArea > LARGE_FOOTPRINT_M2) h.flags |= FLAG.LARGE;
 }
 
 // Pass 1b: town assessments, where a town publishes them (pipeline/assessments.js).
