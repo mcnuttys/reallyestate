@@ -1,4 +1,5 @@
 /* global maplibregl */
+import { suggest, bestMatch, looksLikeAddress } from './search.js';
 // Really Estate: price bubbles on homes around you, plus a buzz when you pass an expensive one.
 
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
@@ -390,6 +391,107 @@ async function applyWakeLock() {
 }
 document.addEventListener('visibilitychange', applyWakeLock);
 
+// ---------- search ----------
+let searchPin = null;
+
+function nearestHome(pt, maxM) {
+  let best = null, bestD = maxM;
+  for (const list of tiles.values()) for (const f of list) {
+    const d = distanceM(pt, f.geometry.coordinates);
+    if (d < bestD) { best = f; bestD = d; }
+  }
+  return best;
+}
+
+function goTo(map, place) {
+  following = false; headingUp = false; updateLocateBtn();
+  searchPin?.remove();
+  searchPin = new maplibregl.Marker({ color: '#d9622b' }).setLngLat(place.center).addTo(map);
+  // Start loading homes at the destination now so bubbles are there when the map lands.
+  const loading = ensureTiles(map, keysAround(place.center[1], place.center[0]));
+  if (place.bounds && !place.exact) map.fitBounds(place.bounds, { padding: 60, maxZoom: 17, bearing: 0, maxDuration: 2500 });
+  else map.flyTo({ center: place.center, zoom: 18.5, bearing: 0, maxDuration: 2500 });
+  if (!place.exact) return;
+  // Address points sit on the street line, so open the closest home within a short distance.
+  map.once('moveend', async () => {
+    await loading;
+    const f = nearestHome(place.center, 45);
+    if (f) showPopup(map, f);
+  });
+}
+
+function initSearch(map) {
+  const form = $('search'), input = $('search-input'), list = $('search-results'), clear = $('search-clear');
+  let items = [], active = -1, timer = null, controller = null;
+
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; };
+  const pick = async (item) => {
+    close();
+    input.blur();
+    const place = item.lookup ? await bestMatch(item.query).catch(() => null) : item;
+    if (!place) { render([], 'No match in Maine'); return; }
+    input.value = place.title;
+    goTo(map, place);
+  };
+  function render(list_, emptyText) {
+    items = list_;
+    list.innerHTML = '';
+    if (!items.length && !emptyText) return close();
+    if (!items.length) list.appendChild(Object.assign(document.createElement('li'), { className: 'empty', textContent: emptyText }));
+    items.forEach((it, i) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === active));
+      li.textContent = it.title;
+      if (it.sub) li.appendChild(Object.assign(document.createElement('small'), { textContent: it.sub }));
+      li.addEventListener('pointerdown', (e) => e.preventDefault()); // keep focus so the tap registers
+      li.addEventListener('click', () => pick(it));
+      list.appendChild(li);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    clear.hidden = !input.value;
+    clearTimeout(timer);
+    controller?.abort();
+    if (q.length < 3) return close();
+    timer = setTimeout(async () => {
+      controller = new AbortController();
+      let found = [];
+      try { found = await suggest(q, controller.signal); } catch { if (controller.signal.aborted) return; }
+      // House-number searches get an exact-address lookup first; OSM often lacks house numbers.
+      if (looksLikeAddress(q)) {
+        found.unshift({ title: `Find “${q}”`, sub: 'Exact address lookup', lookup: true, query: q });
+      }
+      active = -1;
+      render(found, 'No match in Maine');
+    }, 250);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!items.length) return;
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      render(items);
+    } else if (e.key === 'Escape') close();
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    pick(active >= 0 ? items[active] : { lookup: true, query: q });
+  });
+  clear.addEventListener('click', () => {
+    input.value = ''; clear.hidden = true; close();
+    searchPin?.remove(); searchPin = null;
+    input.focus();
+  });
+}
+
 // ---------- settings UI ----------
 function initSettings() {
   const sheet = $('settings'), btn = $('settings-btn');
@@ -408,14 +510,18 @@ function initSettings() {
 async function main() {
   initSettings();
   try { await loadMeta(); } catch (e) { setStatus(e.message); return; }
+  // Until we have your location, open on downtown Portland (the middle of the state is woods).
   const [x0, y0, x1, y1] = meta.bbox;
+  const PORTLAND = [-70.2568, 43.6591];
+  const inBox = PORTLAND[0] >= x0 && PORTLAND[0] <= x1 && PORTLAND[1] >= y0 && PORTLAND[1] <= y1;
   const map = new maplibregl.Map({
-    container: 'map', style: STYLE_URL, center: [(x0 + x1) / 2, (y0 + y1) / 2], zoom: 13.5, maxPitch: 0,
-    attributionControl: { compact: true, customAttribution: 'Homes: Overture Maps · Prices: Redfin, Zillow' },
+    container: 'map', style: STYLE_URL, center: inBox ? PORTLAND : [(x0 + x1) / 2, (y0 + y1) / 2], zoom: 14, maxPitch: 0,
+    attributionControl: { compact: true, customAttribution: 'Homes: Overture Maps · Prices: Redfin, Zillow · Search: Photon, US Census' },
   });
   window.__map = map; // handy in DevTools
   map.on('load', () => {
     addLayers(map);
+    initSearch(map);
     map.on('moveend', () => { if (map.getZoom() >= TILE_MIN_ZOOM) ensureTiles(map, keysInView(map)); });
     map.on('dragstart', () => { following = false; updateLocateBtn(); });
     // Locate button cycles: browsing -> follow me (north up) -> follow me (facing up) -> follow me (north up).

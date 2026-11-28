@@ -9,6 +9,7 @@ Open the site on your phone, walk around, and every home near you shows a price 
 - **Price bubbles:** each home's ballpark value, colored by price band. Zoomed out, homes are dots.
 - **Expensive-home alert:** vibration plus a banner when a home over your threshold (default $1M) is within 75 m.
 - **Facing arrow:** your position is an arrow with a view cone, from the phone compass (or direction of travel when there's no compass). Tapping the locate button again switches to facing-up mode, where the map turns with you and you sit lower on screen so more of what's ahead shows. Alerts say whether the home is ahead, left, right or behind.
+- **Search:** type an address or town. Suggestions come from Photon (OpenStreetMap, no key); anything starting with a house number gets an exact lookup from the US Census geocoder (JSONP, since it sends no CORS headers). The map flies there, drops a pin and opens the nearest home's popup.
 - **Tap a bubble:** value range, estimated size, the ZIP's $/sq ft and typical value, and caveats.
 - **Optional precise estimate (later):** RentCast per-address value through a small proxy that holds the key.
 
