@@ -1,6 +1,6 @@
 # Really Estate
 
-Walk around with your phone and see ballpark home values as price bubbles on the map, with a buzz when you pass an expensive one. Built from free public data (Zillow ZHVI, Redfin, Overture building footprints, Census ZIP boundaries), rebuilt monthly by a GitHub Action and served as a static site on GitHub Pages. Portland, ME for now.
+Walk around with your phone and see ballpark home values as price bubbles on the map, with a buzz when you pass an expensive one. Built from free public data (Zillow ZHVI, Redfin, Overture building footprints, Census ZIP boundaries), rebuilt monthly by a GitHub Action and served as a static site on GitHub Pages. Covers all of Maine.
 
 See [docs/HANDOFF.md](docs/HANDOFF.md) for data sources, the estimate method, limitations and what's next.
 
@@ -8,7 +8,7 @@ See [docs/HANDOFF.md](docs/HANDOFF.md) for data sources, the estimate method, li
 
 ```bash
 npm install
-npm run build:portland
+npm run build:maine      # or build:portland for a quick small build
 npm run dev
 ```
 

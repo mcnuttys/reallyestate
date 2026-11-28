@@ -125,7 +125,7 @@ const mids = median(singles.map((r) => r[2]));
 console.log(`${homes.length - singles.length} multi-unit/large buildings; ${singles.filter((r) => r[2] >= 1000).length} single homes over $1M`);
 writeJSON(path.join(tilesDir, 'meta.json'), {
   area: areaKey, name: info.name, bbox: info.bbox, overtureRelease: info.release,
-  built: new Date().toISOString(), homes: homes.length, tiles: [...tiles.keys()],
+  built: new Date().toISOString(), homes: homes.length, tileCount: tiles.size,
   medianHomeEstimateK: mids, statePpsf, flags: FLAG, zips: zipMeta,
 });
 console.log(`${tiles.size} tiles, ${(bytes / 1e6).toFixed(1)} MB, median single-home estimate $${mids}k`);

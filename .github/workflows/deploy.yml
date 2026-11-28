@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       area:
-        description: 'Area to build (portland or maine)'
-        default: portland
+        description: 'Area to build (maine or portland)'
+        default: maine
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      AREA: ${{ inputs.area || 'portland' }}
+      AREA: ${{ inputs.area || 'maine' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -12,7 +12,7 @@ Open the site on your phone, walk around, and every home near you shows a price 
 - **Tap a bubble:** value range, estimated size, the ZIP's $/sq ft and typical value, and caveats.
 - **Optional precise estimate (later):** RentCast per-address value through a small proxy that holds the key.
 
-Scope: Portland, ME first (built and working), then all of Maine. No owner names shown.
+Scope: all of Maine (the published default); `--area portland` builds a small area for quick development. No owner names shown.
 
 ## How it works
 
@@ -64,7 +64,16 @@ value = footprint_sqft × 0.85 × floors × ZIP $/sqft × ZIP calibration
 
 All of these constants live at the top of `pipeline/tiles.js`.
 
-Portland build (Overture 2026-11-18.0): 31,505 buildings in 11 ZIPs, 4,322 flagged multi-unit, median single-home estimate $544k, about 11% of single homes over $1M. Tiles total 1.5 MB.
+Builds from Overture 2026-11-18.0:
+
+| Area | Buildings scanned | Homes kept | Multi-unit | ZIPs | Median single home | Single homes over $1M | Tiles |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Portland | 36,431 | 31,505 | 4,322 | 11 | $544k | ~11% | 154 files, 1.5 MB |
+| Maine | 1,252,125 | 796,048 | 60,965 | 426 | $350k | ~4% | 35,556 files, 38 MB (13 MB compressed) |
+
+The statewide building and tile steps take under 30 seconds; the Redfin download (2 GB) dominates the run. The phone loads `meta.json` (45 KB) and only the tiles around it; cells with no homes have no file and return 404, which the app treats as empty.
+
+Calibration across Maine ZIPs: median factor 0.89, 29 ZIPs hit the 0.6 floor and 7 hit the 1.4 ceiling. 78 small ZIPs have no Zillow value, so their estimates are uncalibrated; 5 have no Redfin data and use the Maine-wide $/sq ft.
 
 ## Known limitations and risks
 
@@ -105,7 +114,7 @@ Tiles are 0.01° × 0.01° cells (about 1.1 × 0.8 km) keyed `floor(lat×100)_fl
 
 ```bash
 npm install
-npm run build:portland   # ~5 min, mostly the Redfin download
+npm run build:portland   # ~5 min, mostly the Redfin download (build:maine takes about the same)
 npm run dev              # http://localhost:5173
 ```
 
@@ -117,13 +126,14 @@ npm run dev              # http://localhost:5173
 
 - [x] Repo and plan
 - [x] Zillow and Redfin ZIP data for Maine
-- [x] Overture buildings for Portland, tagged with ZIP
+- [x] Overture buildings for Portland, then all of Maine, tagged with ZIP
 - [x] Estimates, calibration and static tiles
 - [x] Phone map: bubbles, GPS follow, alerts, settings, wake lock, `?sim` mode
 - [x] GitHub Action: monthly rebuild and Pages deploy
 - [ ] Enable Pages (Settings → Pages → Source: GitHub Actions) and walk-test on a phone
 - [ ] Check 20 Portland homes with recent sales; tune `LIVING_SHARE`, the floor curve and the multi-unit cutoffs
-- [ ] Run `--area maine` and check tile size and the Action's run time
+- [x] Statewide build (38 MB of tiles, under a minute plus the Redfin download); published default is Maine
+- [ ] Spot-check rural and island ZIPs (calibration clamps, uncalibrated ZIPs, barns getting bubbles)
 - [ ] "How big is it really?" correction in the popup
 - [ ] RentCast "precise estimate" through a Cloudflare Worker with a hard 50-call cap and 30-day cache
 - [ ] Installable PWA (manifest + offline cache of visited tiles)

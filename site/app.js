@@ -41,7 +41,12 @@ async function loadMeta() {
   const res = await fetch('tiles/meta.json');
   if (!res.ok) throw new Error('No tiles found. Run the pipeline first (npm run build:portland).');
   meta = await res.json();
-  meta.tileSet = new Set(meta.tiles);
+  // Tile keys covered by the build area; anything outside isn't requested at all.
+  const [x0, y0, x1, y1] = meta.bbox;
+  meta.inArea = (key) => {
+    const [la, lo] = key.split('_').map(Number);
+    return la >= Math.floor(y0 * 100) && la <= Math.floor(y1 * 100) && lo >= Math.floor(x0 * 100) && lo <= Math.floor(x1 * 100);
+  };
   const built = new Date(meta.built).toLocaleDateString();
   $('data-info').textContent = `${meta.homes.toLocaleString()} homes in ${meta.name}. Data built ${built}. ` +
     `Buildings: Overture Maps (incl. © OpenStreetMap contributors). Prices: Redfin, Zillow.`;
@@ -55,8 +60,9 @@ function toFeature(r) {
 }
 
 function loadTile(key) {
-  if (tiles.has(key) || pending.has(key) || !meta.tileSet.has(key)) return pending.get(key);
-  const p = fetch(`tiles/${key}.json`).then((r) => r.json()).then((list) => {
+  if (tiles.has(key) || pending.has(key) || !meta.inArea(key)) return pending.get(key);
+  // Cells with no homes (woods, water) have no file; a 404 just means an empty tile.
+  const p = fetch(`tiles/${key}.json`).then((r) => (r.ok ? r.json() : [])).then((list) => {
     tiles.set(key, list.map(toFeature));
     pending.delete(key);
   }).catch(() => pending.delete(key));
