@@ -8,6 +8,7 @@ Open the site on your phone, walk around, and every home near you shows a price 
 
 - **Price bubbles:** each home's ballpark value, colored by price band. Zoomed out, homes are dots.
 - **Expensive-home alert:** vibration plus a banner when a home over your threshold (default $1M) is within 75 m.
+- **Facing arrow:** your position is an arrow with a view cone, from the phone compass (or direction of travel when there's no compass). Tapping the locate button again switches to facing-up mode, where the map turns with you and you sit lower on screen so more of what's ahead shows. Alerts say whether the home is ahead, left, right or behind.
 - **Tap a bubble:** value range, estimated size, the ZIP's $/sq ft and typical value, and caveats.
 - **Optional precise estimate (later):** RentCast per-address value through a small proxy that holds the key.
 
@@ -75,6 +76,7 @@ The estimate is a ballpark; the app says so in every popup.
 - **Condition, waterfront and lot size are ignored.** Waterfront homes will often be undervalued.
 - **Thin ZIPs.** Islands and rural ZIPs have few sales; the calibration clamp limits damage but values are noisy.
 - **Alerts need the page open.** Browsers don't give location to a page in the background or with the screen locked (iOS is strictest). A "keep screen on" toggle helps on walks. Background alerts need a native app (React Native/Expo, still JavaScript).
+- **Compass needs a tap on iPhone.** iOS asks for motion and orientation permission the first time you tap the page. Phone compasses drift near cars and steel; waving the phone in a figure-8 recalibrates.
 - **Vibration needs a tap first.** Browsers block `navigator.vibrate` until the user has touched the page once. iPhones don't support vibration from web pages at all; the banner still shows.
 - **Data terms.** Credit Zillow, Redfin and Overture (includes OpenStreetMap, ODbL). Check Zillow and Redfin display terms before sharing widely.
 
@@ -107,7 +109,7 @@ npm run build:portland   # ~5 min, mostly the Redfin download
 npm run dev              # http://localhost:5173
 ```
 
-- **Desktop:** `localhost` counts as a secure origin, so location works. Use DevTools ⋮ → More tools → Sensors to set a fake location, or open `http://localhost:5173/?sim` and tap the map to "teleport".
+- **Desktop:** `localhost` counts as a secure origin, so location works. Use DevTools ⋮ → More tools → Sensors to set a fake location, or open `http://localhost:5173/?sim`, tap the map to walk and use the ← → keys to turn. DevTools Sensors can also fake the compass (orientation alpha).
 - **Phone:** location needs https. Run `cloudflared tunnel --url http://localhost:5173` and open the https URL it prints.
 - **Behind a proxy:** Node's built-in fetch ignores `HTTPS_PROXY`; run with `NODE_USE_ENV_PROXY=1`.
 

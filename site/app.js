@@ -120,6 +120,25 @@ function pillImage(color) {
 
 const MULTI_COLOR = '#7c838b';
 // Multi-unit buildings get a neutral grey so they don't read as pricey single homes.
+function headingImage() {
+  // Navigation arrow pointing up (north before rotation) with a fading cone showing your field of view.
+  const ratio = 2, s = 96, c0 = s / 2;
+  const c = document.createElement('canvas');
+  c.width = s * ratio; c.height = s * ratio;
+  const g = c.getContext('2d');
+  g.scale(ratio, ratio);
+  const cone = g.createRadialGradient(c0, c0, 4, c0, c0, c0);
+  cone.addColorStop(0, 'rgba(47,127,224,0.45)');
+  cone.addColorStop(1, 'rgba(47,127,224,0)');
+  g.fillStyle = cone;
+  g.beginPath(); g.moveTo(c0, c0); g.arc(c0, c0, c0, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); g.closePath(); g.fill();
+  g.beginPath(); g.arc(c0, c0, 13, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
+  g.beginPath();
+  g.moveTo(c0, c0 - 11); g.lineTo(c0 + 9, c0 + 9); g.lineTo(c0, c0 + 4); g.lineTo(c0 - 9, c0 + 9); g.closePath();
+  g.fillStyle = '#2f7fe0'; g.fill();
+  return { width: c.width, height: c.height, data: g.getImageData(0, 0, c.width, c.height).data, pixelRatio: ratio };
+}
+
 const bandExpr = (out, multiOut) => ['case', ['get', 'multi'], multiOut,
   ['step', ['get', 'mid'], out(0), ...BANDS.slice(1).flatMap(([min], i) => [min, out(i + 1)])]];
 
@@ -146,8 +165,16 @@ function addLayers(map) {
   map.addLayer({ id: 'me-accuracy', type: 'circle', source: 'me', filter: ['==', ['get', 'kind'], 'accuracy'],
     paint: { 'circle-color': '#2f7fe0', 'circle-opacity': 0.12,
       'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, 0, 20, ['*', ['get', 'meters'], 8.6]] } });
-  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me', filter: ['==', ['get', 'kind'], 'dot'],
+  // Plain dot until we know which way you're facing, then an arrow with a view cone.
+  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me',
+    filter: ['all', ['==', ['get', 'kind'], 'dot'], ['!', ['get', 'hasHeading']]],
     paint: { 'circle-radius': 7, 'circle-color': '#2f7fe0', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+  const arrow = headingImage();
+  map.addImage('me-arrow', { width: arrow.width, height: arrow.height, data: arrow.data }, { pixelRatio: arrow.pixelRatio });
+  map.addLayer({ id: 'me-arrow', type: 'symbol', source: 'me',
+    filter: ['all', ['==', ['get', 'kind'], 'dot'], ['get', 'hasHeading']],
+    layout: { 'icon-image': 'me-arrow', 'icon-rotate': ['get', 'heading'], 'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true, 'icon-ignore-placement': true } });
 
   for (const id of ['homes-bubble', 'homes-dot']) {
     map.on('click', id, (e) => showPopup(map, e.features[0]));
@@ -211,7 +238,8 @@ function checkAlerts(map) {
   store.set('alerted', [...alerted].slice(-500));
   navigator.vibrate?.([200, 100, 200]);
   const toast = $('toast');
-  toast.innerHTML = `<div><strong>${fmt(best.properties.mid)}</strong><br>${Math.round(bestD)} m away</div><button type="button">Show</button>`;
+  const dir = relativeDirection(best.geometry.coordinates);
+  toast.innerHTML = `<div><strong>${fmt(best.properties.mid)}</strong><br>${Math.round(bestD)} m ${dir || 'away'}</div><button type="button">Show</button>`;
   toast.hidden = false;
   toast.querySelector('button').onclick = () => {
     following = false; updateLocateBtn();
@@ -223,23 +251,113 @@ function checkAlerts(map) {
   checkAlerts.timer = setTimeout(() => { toast.hidden = true; }, 12000);
 }
 
-async function onPosition(map, lon, lat, accuracy) {
+// ---------- heading (which way you're facing) ----------
+let heading = null;        // degrees clockwise from north
+let headingSource = null;  // 'compass' | 'gps' | 'sim'
+let headingUp = false;     // rotate the map so you're always facing up
+let myAccuracy = 0;
+let renderQueued = false;
+let compassStarted = false;
+
+function bearingDeg(a, b) {
+  const rad = Math.PI / 180;
+  const y = Math.sin((b[0] - a[0]) * rad) * Math.cos(b[1] * rad);
+  const x = Math.cos(a[1] * rad) * Math.sin(b[1] * rad) - Math.sin(a[1] * rad) * Math.cos(b[1] * rad) * Math.cos((b[0] - a[0]) * rad);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+function relativeDirection(target) {
+  if (heading === null || !me) return '';
+  const d = ((bearingDeg(me, target) - heading + 540) % 360) - 180; // -180..180, 0 = straight ahead
+  if (Math.abs(d) <= 35) return 'ahead';
+  if (Math.abs(d) >= 145) return 'behind you';
+  return d > 0 ? 'on your right' : 'on your left';
+}
+
+function renderMe(map) {
+  if (renderQueued || !me) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    map.getSource('me')?.setData({ type: 'FeatureCollection', features: [
+      { type: 'Feature', geometry: { type: 'Point', coordinates: me },
+        properties: { kind: 'accuracy', meters: myAccuracy / Math.cos(me[1] * Math.PI / 180) } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: me },
+        properties: { kind: 'dot', hasHeading: heading !== null, heading: heading ?? 0 } },
+    ] });
+    if (headingUp && following && heading !== null && !map.isMoving()
+      && Math.abs(((map.getBearing() - heading + 540) % 360) - 180) > 2) map.jumpTo({ bearing: heading });
+  });
+}
+
+// In facing-up mode, sit lower on screen (like car navigation) so more of what's ahead is visible.
+const lookAhead = () => (headingUp ? [0, Math.round(window.innerHeight * 0.2)] : [0, 0]);
+
+function setHeading(map, h, source) {
+  // Compass readings jitter; smooth them along the shortest way around the circle.
+  if (heading === null || source !== 'compass' || headingSource !== 'compass') heading = h;
+  else heading = (heading + (((h - heading + 540) % 360) - 180) * 0.3 + 360) % 360;
+  headingSource = source;
+  renderMe(map);
+}
+
+let compassAsked = false;
+function enableCompass(map, fromTap = false) {
+  const D = window.DeviceOrientationEvent;
+  if (!D) return;
+  // iOS (and newer Chrome) gate the compass behind requestPermission(), which only works from a tap.
+  // Listening is harmless before that: events simply don't arrive until it's granted.
+  if (fromTap && !compassAsked && typeof D.requestPermission === 'function') {
+    compassAsked = true;
+    D.requestPermission().catch(() => { compassAsked = false; });
+  }
+  if (compassStarted) return;
+  {
+    compassStarted = true;
+    const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    window.addEventListener(type, (e) => {
+      let h = null;
+      if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading; // iOS: already true heading
+      else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;     // Android: alpha is counter-clockwise
+      if (h === null) return;
+      setHeading(map, (h + (screen.orientation?.angle || 0) + 360) % 360, 'compass');
+    });
+  }
+}
+
+async function onPosition(map, lon, lat, accuracy, coords) {
+  const prev = me;
   me = [lon, lat];
-  map.getSource('me')?.setData({ type: 'FeatureCollection', features: [
-    { type: 'Feature', geometry: { type: 'Point', coordinates: me }, properties: { kind: 'accuracy', meters: accuracy / Math.cos(lat * Math.PI / 180) } },
-    { type: 'Feature', geometry: { type: 'Point', coordinates: me }, properties: { kind: 'dot' } },
-  ] });
-  if (following) map.easeTo({ center: me, zoom: Math.max(map.getZoom(), 17), duration: 600 });
+  myAccuracy = accuracy;
+  // No compass (desktop, some phones): use the direction of travel while walking.
+  if (headingSource !== 'compass') {
+    if (coords && Number.isFinite(coords.heading) && (coords.speed ?? 0) > 0.7) setHeading(map, coords.heading, 'gps');
+    else if (SIM && prev && distanceM(prev, me) > 3) setHeading(map, bearingDeg(prev, me), 'sim');
+  }
+  renderMe(map);
+  if (following) {
+    map.easeTo({ center: me, zoom: Math.max(map.getZoom(), 17), duration: 600, offset: lookAhead(),
+      ...(headingUp && heading !== null ? { bearing: heading } : {}) });
+  }
   await ensureTiles(map, keysAround(lat, lon));
   nearbySummary();
   checkAlerts(map);
 }
 
-function updateLocateBtn() { $('locate-btn').classList.toggle('active', following); }
+function updateLocateBtn() {
+  const btn = $('locate-btn');
+  btn.classList.toggle('active', following);
+  btn.classList.toggle('heading-up', following && headingUp);
+  btn.setAttribute('aria-label', !following ? 'Follow my location' : headingUp ? 'Turn off facing-up mode' : 'Rotate map to the way I face');
+}
 
 function startLocation(map) {
   if (SIM) {
-    setStatus('Simulation: tap the map to set your location');
+    setStatus('Simulation: tap the map to walk; ← → keys turn');
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      setHeading(map, ((heading ?? 0) + (e.key === 'ArrowRight' ? 20 : -20) + 360) % 360, 'sim');
+    });
     map.on('click', (e) => {
       if (map.queryRenderedFeatures(e.point, { layers: ['homes-bubble', 'homes-dot'] }).length) return;
       onPosition(map, e.lngLat.lng, e.lngLat.lat, 8);
@@ -249,7 +367,7 @@ function startLocation(map) {
   if (!('geolocation' in navigator)) { setStatus('This browser has no location support'); return; }
   if (!window.isSecureContext) { setStatus('Location needs https (or localhost)'); return; }
   navigator.geolocation.watchPosition(
-    (p) => onPosition(map, p.coords.longitude, p.coords.latitude, p.coords.accuracy),
+    (p) => onPosition(map, p.coords.longitude, p.coords.latitude, p.coords.accuracy, p.coords),
     (err) => setStatus(err.code === 1 ? 'Location blocked. Pan the map to browse.' : 'Waiting for a location fix…'),
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
   );
@@ -294,7 +412,19 @@ async function main() {
     addLayers(map);
     map.on('moveend', () => { if (map.getZoom() >= TILE_MIN_ZOOM) ensureTiles(map, keysInView(map)); });
     map.on('dragstart', () => { following = false; updateLocateBtn(); });
-    $('locate-btn').onclick = () => { following = true; updateLocateBtn(); if (me) map.easeTo({ center: me, zoom: 17 }); };
+    // Locate button cycles: browsing -> follow me (north up) -> follow me (facing up) -> follow me (north up).
+    $('locate-btn').onclick = () => {
+      enableCompass(map, true);
+      if (!following) following = true;
+      else headingUp = !headingUp;
+      updateLocateBtn();
+      const bearing = headingUp ? (heading ?? map.getBearing()) : 0;
+      if (me) map.easeTo({ center: me, zoom: Math.max(map.getZoom(), 17), bearing, offset: lookAhead() });
+      else map.easeTo({ bearing });
+    };
+    // Browsers only allow the compass (iOS) and vibration after the first tap on the page.
+    document.addEventListener('pointerup', () => enableCompass(map, true), { once: true });
+    enableCompass(map);
     updateLocateBtn();
     ensureTiles(map, keysInView(map));
     startLocation(map);

@@ -27,6 +27,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
   box-shadow: var(--shadow); display: grid; place-items: center; cursor: pointer; }
 .icon-btn.round { border-radius: 50%; }
 .icon-btn.active { color: var(--accent); }
+#locate-btn .when-heading-up, #locate-btn.heading-up .when-north-up { display: none; }
+#locate-btn.heading-up .when-heading-up { display: block; }
 
 .status { flex: 1; min-width: 0; background: var(--bg); padding: 10px 14px; border-radius: 999px; box-shadow: var(--shadow);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
