@@ -42,6 +42,7 @@ All free; the network hosts each one needs are listed so a locked-down environme
 | [Redfin Data Center](https://www.redfin.com/news/data-center/) | Median sale $/sq ft and sales count by ZIP | CSV (~2 GB, all US; streamed) | redfin-public-data.s3.us-west-2.amazonaws.com |
 | [Overture Maps buildings](https://docs.overturemaps.org/) | Footprints, height, sometimes floors and type | GeoParquet on S3, DuckDB | overturemaps-us-west-2.s3.us-west-2.amazonaws.com |
 | [Census ZCTA boundaries](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html) | ZIP polygons to tag each home | Shapefile (cb_2020_us_zcta520_500k) | www2.census.gov |
+| [Portland Tax Parcels and Values](https://gis.portlandmaine.gov/maps/rest/services/planningCadastre/Tax_Parcels_and_Values/MapServer/1) | Per-parcel assessed value, land use, units, year built (late-2000s values; newest deed date 2007) | ArcGIS REST, paged; owner fields never requested | gis.portlandmaine.gov |
 | [OpenFreeMap](https://openfreemap.org/) | Basemap tiles, no key | Vector tiles | tiles.openfreemap.org |
 | [RentCast API](https://developers.rentcast.io) (later) | Per-address value | REST, key; 50 calls/month free | api.rentcast.io |
 
@@ -62,6 +63,20 @@ value = footprint_sqft × 0.85 × floors × ZIP $/sqft × ZIP calibration
 5. **ZIP calibration.** Raw estimates overshoot where housing is multi-family, so each ZIP is scaled so its median single home matches Zillow's typical value (factor clamped to 0.6–1.4).
 6. **Multi-unit buildings.** Anything over 4,500 sq ft, over 350 m² footprint, or tagged apartments is shown as a grey "Bldg" bubble, excluded from calibration and from alerts unless the user opts in.
 7. **Range.** Low and high come from the floor range; the bubble shows the midpoint.
+
+### Town assessments (Portland)
+
+Maine has no free statewide file of assessed values (the state parcel layers have outlines only), so towns are added one at a time in `pipeline/assessments.js`. Portland's open layer is the only one so far, and its values are old: median single family $201k against a Zillow typical value of $515–720k, newest deed date 2007. The city's current 2025 revaluation values are only on the assessor lookup site, one property at a time.
+
+Each building's centroid is matched to the parcel it sits on:
+
+- **Home parcels** (single to four family, apartments, condos, seasonal): the biggest building takes the parcel's value. Garages and sheds under 30% of its footprint are dropped, as are other buildings on house lots. Apartment complexes (5+ units) and condo lots split the value among their buildings by footprint area.
+- **Condos** are stacked copies of the lot outline, one per unit; they're grouped by map-block-lot (the parcel ID without its unit suffix) and summed.
+- **Other parcels** (shops, offices, churches, city property): the building gets no bubble.
+- **No parcel** (outside Portland, or in a right-of-way): the size-based estimate as before.
+- **Grey "Bldg"** comes from the city's unit count (5+ units or a multi-unit condo building) instead of size, so big single-family houses now trigger alerts and two- to four-families show as normal bubbles.
+
+Assessments are scaled per ZIP so the median single home or condo matches Zillow (about 2.1–3.2× in Portland, clamped to 0.8–4), and the bubble is the geometric mean of that and the size-based estimate; the range spans both. The two agree within 26% for a typical home and differ by 78% or more for one in ten. If Portland publishes current values, set `ASSESS_WEIGHT` near 1 and narrow the range.
 
 All of these constants live at the top of `pipeline/tiles.js`.
 
@@ -84,6 +99,7 @@ The estimate is a ballpark; the app says so in every popup.
 - **Wrong building.** Barns and big garages on rural lots get their own bubbles when Overture has no type for them.
 - **Multi-unit detection is size-based.** Triple-deckers merged into one footprint get caught; a small duplex looks like one house.
 - **Condition, waterfront and lot size are ignored.** Waterfront homes will often be undervalued.
+- **Old assessments.** Portland's open data predates its 2011, 2021 and 2025 revaluations, so a house that was renovated or sits in a neighborhood that changed since then can be off by hundreds of thousands, which is why the assessment is blended rather than used alone.
 - **Thin ZIPs.** Islands and rural ZIPs have few sales; the calibration clamp limits damage but values are noisy.
 - **Alerts need the page open.** Browsers don't give location to a page in the background or with the screen locked (iOS is strictest). A "keep screen on" toggle helps on walks. Background alerts need a native app (React Native/Expo, still JavaScript).
 - **Compass needs a tap on iPhone.** iOS asks for motion and orientation permission the first time you tap the page. Phone compasses drift near cars and steel; waving the phone in a figure-8 recalibrates.
@@ -99,6 +115,7 @@ reallyestate/
     lib/paths.js
     zhvi.js           # Zillow ZHVI by ZIP -> data/zhvi_me.json
     redfin.js         # Redfin $/sqft by ZIP -> data/redfin_me.json (streams 2 GB, keeps Maine)
+    assessments.js    # town assessed values per parcel -> data/assess_<town>.geojson (Portland)
     buildings.js      # Overture + Census ZIPs -> data/buildings_<area>.parquet (--area portland|maine)
     tiles.js          # estimates -> site/tiles/meta.json + site/tiles/<lat>_<lon>.json
   site/
@@ -135,6 +152,8 @@ npm run dev              # http://localhost:5173
 - [ ] Check 20 Portland homes with recent sales; tune `LIVING_SHARE`, the floor curve and the multi-unit cutoffs
 - [x] Statewide build (38 MB of tiles, under a minute plus the Redfin download); published default is Maine
 - [ ] Spot-check rural and island ZIPs (calibration clamps, uncalibrated ZIPs, barns getting bubbles)
+- [x] Portland parcels: assessed value blend, outbuildings and non-homes removed, unit-based multi-unit flag
+- [ ] More towns with open assessed values (South Portland, Westbrook, Falmouth, Scarborough, Cape Elizabeth): check each town's GIS
 - [ ] "How big is it really?" correction in the popup
 - [ ] RentCast "precise estimate" through a Cloudflare Worker with a hard 50-call cap and 30-day cache
 - [ ] Installable PWA (manifest + offline cache of visited tiles)

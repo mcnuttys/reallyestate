@@ -38,6 +38,10 @@ jobs:
       - run: npm ci
       - name: ZIP-level prices (Zillow ZHVI, Redfin $/sqft)
         run: npm run zhvi && npm run redfin
+      - name: Town assessments (Portland)
+        # The city's GIS server is flaky; without the file, homes fall back to the size-based estimate.
+        continue-on-error: true
+        run: node pipeline/assessments.js
       - name: Building footprints (Overture)
         run: node pipeline/buildings.js --area "$AREA"
       - name: Estimates and tiles

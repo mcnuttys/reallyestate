@@ -50,14 +50,15 @@ async function loadMeta() {
   };
   const built = new Date(meta.built).toLocaleDateString();
   $('data-info').textContent = `${meta.homes.toLocaleString()} homes in ${meta.name}. Data built ${built}. ` +
-    `Buildings: Overture Maps (incl. © OpenStreetMap contributors). Prices: Redfin, Zillow.`;
+    `Buildings: Overture Maps (incl. © OpenStreetMap contributors). Prices: Redfin, Zillow${meta.assessed?.length ? ', Portland assessor' : ''}.`;
 }
 
 function toFeature(r) {
-  const [lon, lat, mid, low, high, sqft, zip, flags] = r;
+  const [lon, lat, mid, low, high, sqft, zip, flags, assessed, yearBuilt, units, useCode, assessedNow] = r;
   const multi = Boolean(flags & (meta.flags.APARTMENTS | meta.flags.LARGE));
   return { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] },
-    properties: { mid, low, high, sqft, zip, flags, multi, label: multi ? `Bldg ${fmt(mid)}` : fmt(mid) } };
+    properties: { mid, low, high, sqft, zip, flags, multi, label: multi ? `Bldg ${fmt(mid)}` : fmt(mid),
+      assessed, yearBuilt, units, use: meta.uses?.[useCode], assessedNow } };
 }
 
 function loadTile(key) {
@@ -190,6 +191,8 @@ function addLayers(map) {
   }
 }
 
+const titleCase = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()).replace(/ W- /, ' with ').replace(/\bAdu\b/, 'ADU');
+
 function showPopup(map, f) {
   const p = f.properties;
   const F = meta.flags;
@@ -200,14 +203,19 @@ function showPopup(map, f) {
   if (p.multi) caveats.push('Large or multi-unit building: the figure is for the whole building, and is the least reliable kind of estimate here.');
   if (p.flags & F.THIN_ZIP) caveats.push(`Few recent sales in ${p.zip}, so local prices are noisy.`);
   if (p.flags & F.STATE_PPSF) caveats.push('No local sales data; using the Maine-wide price per sq ft.');
+  const assessed = F.ASSESSED && p.flags & F.ASSESSED;
+  const sizeBased = assessed ? Math.round((p.mid * p.mid) / p.assessedNow) : p.mid;
+  const kind = assessed && p.use ? `${titleCase(p.use)}${p.units > 1 ? `, ${p.units} units` : ''}${p.yearBuilt > 0 ? `, built ${p.yearBuilt}` : ''}.` : '';
   new maplibregl.Popup({ offset: 14, maxWidth: '280px' }).setLngLat(f.geometry.coordinates).setHTML(`
     <div class="popup">
       <div class="popup-value">${fmt(p.mid)}</div>
       <p>Range ${fmt(p.low)} – ${fmt(p.high)}</p>
+      ${kind ? `<p>${kind}</p>` : ''}
       <p>About ${Number(p.sqft).toLocaleString()} sq ft, ${floors}.</p>
+      ${assessed ? `<p>City assessment ${fmt(p.assessed)} (late 2000s), scaled to today ${fmt(p.assessedNow)}. Size-based estimate ${fmt(sizeBased)}. Shown: a blend of the two.</p>` : ''}
       <p>${p.zip}${z.city ? ` ${z.city}` : ''}: ${z.ppsf ? `$${z.ppsf}/sq ft` : 'no $/sq ft'}${z.homesSold ? ` (${z.homesSold} sales)` : ''}${z.zhvi ? `, typical home ${fmt(Math.round(z.zhvi / 1000))}` : ''}</p>
       ${caveats.map((c) => `<p class="note">${c}</p>`).join('')}
-      <p class="note">Ballpark from building size × local prices. Not an appraisal.</p>
+      <p class="note">Ballpark from ${assessed ? 'city records and ' : ''}building size × local prices. Not an appraisal.</p>
     </div>`).addTo(map);
 }
 
@@ -516,7 +524,7 @@ async function main() {
   const inBox = PORTLAND[0] >= x0 && PORTLAND[0] <= x1 && PORTLAND[1] >= y0 && PORTLAND[1] <= y1;
   const map = new maplibregl.Map({
     container: 'map', style: STYLE_URL, center: inBox ? PORTLAND : [(x0 + x1) / 2, (y0 + y1) / 2], zoom: 14, maxPitch: 0,
-    attributionControl: { compact: true, customAttribution: 'Homes: Overture Maps · Prices: Redfin, Zillow · Search: Photon, US Census' },
+    attributionControl: { compact: true, customAttribution: 'Homes: Overture Maps · Prices: Redfin, Zillow, Portland assessor · Search: Photon, US Census' },
   });
   window.__map = map; // handy in DevTools
   map.on('load', () => {

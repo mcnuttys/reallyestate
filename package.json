@@ -8,9 +8,10 @@
     "zhvi": "node pipeline/zhvi.js",
     "redfin": "node pipeline/redfin.js",
     "buildings": "node pipeline/buildings.js",
+    "assessments": "node pipeline/assessments.js",
     "tiles": "node pipeline/tiles.js",
-    "build:portland": "npm run zhvi && npm run redfin && node pipeline/buildings.js --area portland && node pipeline/tiles.js --area portland",
-    "build:maine": "npm run zhvi && npm run redfin && node pipeline/buildings.js --area maine && node pipeline/tiles.js --area maine",
+    "build:portland": "npm run zhvi && npm run redfin && npm run assessments && node pipeline/buildings.js --area portland && node pipeline/tiles.js --area portland",
+    "build:maine": "npm run zhvi && npm run redfin && npm run assessments && node pipeline/buildings.js --area maine && node pipeline/tiles.js --area maine",
     "dev": "node scripts/serve.js"
   },
   "engines": {
